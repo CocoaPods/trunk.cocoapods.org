@@ -4,19 +4,12 @@ require 'app/controllers/api/owners_controller'
 module Pod::TrunkApp
   describe OwnersController, 'concerning the details of a single owner' do
     extend SpecHelpers::Response
-
-    before do
-      header 'Content-Type', 'application/json'
-    end
-
-    seed_unclaimed
+    extend SpecHelpers::Fixtures
 
     it 'shows an owners public attributes' do
-      owner = Owner.unclaimed
-      pod1 = Pod.new(:name => 'Test1')
-      pod2 = Pod.new(:name => 'Test2')
-      owner.add_pod(pod1)
-      owner.add_pod(pod2)
+      owner = create_owner
+      pod1 = create_pod('Test1', owner)
+      pod2 = create_pod('Test2', owner)
 
       get "/#{owner.email}"
       last_response.status.should == 200
@@ -24,6 +17,12 @@ module Pod::TrunkApp
       attributes = owner.public_attributes
       attributes['pods'] = [pod1.public_attributes, pod2.public_attributes]
       json_response.should == JSON.parse(attributes.to_json)
+    end
+
+    it 'finds an owner regardless of the case of the email address' do
+      owner = create_owner
+      get "/#{owner.email.upcase}"
+      last_response.status.should == 200
     end
 
     it '404s if no such owner is found' do

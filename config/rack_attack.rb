@@ -33,22 +33,12 @@ options = {
 }
 
 Rack::Attack.cache.store = Dalli::Client.new(memcache_hosts, options)
-# Always allow requests from localhost
-# (blacklist & throttles are skipped)
-Rack::Attack.safelist('allow from localhost') do |req|
-  # Requests are allowed if the return value is truthy
-  '127.0.0.1' == req.ip || '::1' == req.ip
-end
 
-Rack::Attack.throttle('req/ip', :limit => hourly_limit, :period => 1.hour) do |req|
-  req.ip if req.path.match(%r{/api/v1/pods/.*})
-end
+# Every request counts, rather than only some paths, as Rack::URLMap routes
+# paths like `//api//v1//pods/x` that a path match would miss.
+Rack::Attack.throttle('req/ip', :limit => hourly_limit, :period => 1.hour, &:ip)
 
-Rack::Attack.throttle('sessions/ip', :limit => hourly_limit, :period => 1.hour) do |req|
-  req.ip if req.path.match(%r{/api/v1/sessions})
-end
-
-Rack::Attack.throttled_response = lambda do |_|
+Rack::Attack.throttled_responder = lambda do |_request|
   # Using 503 because it may make attacker think that they have successfully
   # DOSed the site. Rack::Attack returns 429 for throttling by default
   [503, {}, []]

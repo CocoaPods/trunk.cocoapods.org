@@ -1,6 +1,5 @@
 desc 'Install the dependencies'
 task :bootstrap do
-  sh 'git submodule update --init'
   sh 'bundle install'
 end
 
@@ -81,7 +80,7 @@ begin
     task :reset => %i[drop bootstrap]
   end
 
-  desc 'Starts a interactive console with the model env loaded'
+  desc 'Starts a interactive console with the model env loaded (read-only unless TRUNK_DB_ALLOW_WRITES=true)'
   task :console do
     exec 'irb', '-I', File.expand_path('../', __FILE__), '-r', 'config/init'
   end

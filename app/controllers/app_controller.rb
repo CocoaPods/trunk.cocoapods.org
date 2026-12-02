@@ -2,6 +2,7 @@ require 'rack/ssl'
 require 'sinatra/base'
 
 require 'config/init'
+require 'app/read_only'
 
 module Pod
   module TrunkApp
@@ -23,7 +24,6 @@ module Pod
       def log(env, status, header, began_at)
         logger_before = env['rack.errors']
         params = env['rack.request.query_hash']
-        params = params.merge(env['rack.request.form_hash']) if env['rack.request.form_hash']
         env['rack.errors'] = AppendLogger.new(logger_before, "#{params.inspect}\n")
         super(env, status, header, began_at)
       ensure
@@ -35,7 +35,8 @@ module Pod
     class AppController < Sinatra::Base
       configure do
         set :root, ROOT
-        set :views, settings.root + '/app/views'
+        # Nothing is served from disk.
+        set :static, false
       end
 
       configure :production do
@@ -45,39 +46,40 @@ module Pod
       configure :development do
         use RequestLogger
       end
-
-      use Rack::SSL unless ENV['RACK_ENV'] == 'development'
-
-      register WillPaginate::Sinatra
     end
   end
 end
 
 # Now load subclass controllers.
 require 'app/controllers/api/pods_controller'
-require 'app/controllers/api/sessions_controller'
 require 'app/controllers/api/owners_controller'
-require 'app/controllers/session_verification_controller'
-require 'app/controllers/hooks_controller'
-require 'app/controllers/manage_controller'
-require 'app/controllers/assets_controller'
 require 'app/controllers/letsencrypt_controller'
-require 'app/controllers/disputes_controller'
+require 'app/controllers/root_controller'
 
-# And assemble base routes to controllers map.
+# Heroku's router sets X-Forwarded-For and X-Forwarded-Proto, so a Forwarded
+# header comes from the client. Ignore it, or anyone could pick the IP address
+# that rate limiting sees.
+Rack::Request.forwarded_priority = [:x_forwarded]
+
+# And assemble the app.
 module Pod
   module TrunkApp
-    App = Rack::URLMap.new(
-      '/api/v1/pods' => PodsController,
-      '/api/v1/sessions' => SessionsController,
-      '/api/v1/owners' => OwnersController,
-      '/sessions' => SessionVerificationController,
-      '/hooks' => HooksController,
-      '/manage' => ManageController,
-      '/assets' => AssetsController,
-      '/disputes' => DisputesController,
-      '/.well-known' => LetsEncryptController,
-      '/' => HTMLController,
-    )
+    App = Rack::Builder.app do
+      unless ENV['RACK_ENV'] == 'development'
+        # Otherwise the redirect goes to whichever host X-Forwarded-Host names.
+        use Rack::SSL, :host => (ENV['RACK_ENV'] == 'production' ? 'trunk.cocoapods.org' : nil)
+      end
+      use ReadOnly
+
+      run Rack::URLMap.new(
+        '/api/v1/pods' => PodsController,
+        '/api/v1/owners' => OwnersController,
+        # Sessions only existed to authorize changes, so `pod trunk register`
+        # and `pod trunk me` get the read-only explanation too.
+        '/api/v1/sessions' => ->(_env) { ReadOnly.refusal },
+        '/.well-known' => LetsEncryptController,
+        '/' => RootController,
+      )
+    end
   end
 end
