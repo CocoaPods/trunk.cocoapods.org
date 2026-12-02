@@ -1,13 +1,12 @@
 # -- General ------------------------------------------------------------------
 
 ROOT = File.expand_path('..', __dir__)
-$LOAD_PATH.unshift File.join(ROOT, 'lib')
 
 ENV['RACK_ENV'] ||= 'production'
 ENV['DATABASE_URL'] ||= "postgres://localhost/trunk_cocoapods_org_#{ENV['RACK_ENV']}"
 ENV['GH_REPO'] ||= 'CocoaPods/Specs'
 
-require 'sinatra'
+require 'sinatra/base'
 if ENV['RACK_ENV'] == 'development'
   require 'sinatra/reloader'
 end
@@ -28,30 +27,6 @@ require 'cocoapods-core'
 
 if !defined?(IRB) && ENV['RACK_ENV'] == 'production'
   require 'newrelic_rpm'
-end
-
-# require 'new_relic/rack/developer_mode'
-# use NewRelic::Rack::DeveloperMode
-
-# -- Webhooks -----------------------------------------------------------------
-
-require 'lib/webhook'
-
-# List of attached web hook URLs.
-#
-# Warning: Do not add non-existing domains.
-#
-if ENV['WEBHOOKS_ENABLED'] == 'true'
-  hook_path = "/hooks/trunk/#{ENV['OUTGOING_HOOK_PATH']}"
-
-  Webhook.pod_created = []
-  Webhook.version_created = []
-  Webhook.spec_updated = [
-    "http://metrics.cocoapods.org#{hook_path}",
-    "https://cocoapods-metadata-service.herokuapp.com/webhook#{hook_path}",
-  ]
-
-  Webhook.enable
 end
 
 # -- Logging ------------------------------------------------------------------
@@ -77,80 +52,23 @@ end
 require 'sequel'
 require 'pg'
 
-require 'will_paginate'
-require 'will_paginate/sequel'
-require 'will_paginate/view_helpers/sinatra'
+db_options = { :loggers => [] }
+db_options[:loggers] << TRUNK_APP_LOGGER unless ENV['RACK_ENV'] == 'production'
 
-module PaginationHelper
-  def page(page_number = 1, page_size = nil)
-    paginate(page_number&.to_i || 1, page_size || WillPaginate.per_page)
-  end
+# Trunk is read-only, so its database connections are too: each one starts by
+# telling Postgres to refuse writes, so an INSERT, UPDATE or DELETE that finds
+# its way back into the code fails instead of landing. The test suite, the
+# seeds and one-off console sessions opt out with TRUNK_DB_ALLOW_WRITES=true.
+# Queries also get cut off well before Heroku's router gives up on a request.
+unless ENV['TRUNK_DB_ALLOW_WRITES'] == 'true'
+  db_options[:connect_sqls] = [
+    'SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY',
+    "SET statement_timeout = '15s'",
+  ]
 end
 
-module Sequel
-  module DatasetPagination
-    prepend PaginationHelper
-  end
-end
-
-db_loggers = []
-db_loggers << TRUNK_APP_LOGGER unless ENV['RACK_ENV'] == 'production'
-DB = Sequel.connect(ENV['DATABASE_URL'], :loggers => db_loggers)
+DB = Sequel.connect(ENV['DATABASE_URL'], db_options)
 DB.timezone = :utc
-Sequel.extension :core_extensions, :migration, :pagination
-Sequel::Model.plugin :def_dataset_method
-
-module Sequel
-  class Model
-    class << self
-      alias scoped dataset
-    end
-  end
-end
-
-class << DB
-  # Save point is needed in testing, because tests already run in a
-  # transaction, which means the transaction would be re-used and we can't test
-  # whether or the transaction has been rolled back.
-  #
-  # This is overridden in tests to do add a save point.
-  alias test_safe_transaction transaction
-end
-
-# -- Email --------------------------------------------------------------------
-
-require 'mail'
-
-if ENV['RACK_ENV'] != 'production'
-  module Pod
-    module TrunkApp
-      class TestMailer < Mail::TestMailer
-        def deliver!(mail)
-          super
-          TRUNK_APP_LOGGER.debug(mail.to_s)
-          mail
-        end
-      end
-    end
-  end
-end
-
-Mail.defaults do
-  case ENV['RACK_ENV']
-  when 'production'
-    delivery_method :smtp,
-                    :address => 'smtp.sendgrid.net',
-                    :port => '587',
-                    :domain => 'heroku.com',
-                    :user_name => ENV['SENDGRID_USERNAME'],
-                    :password => ENV['SENDGRID_PASSWORD'],
-                    :authentication => :plain,
-                    :enable_starttls_auto => true
-
-  else
-    delivery_method Pod::TrunkApp::TestMailer
-  end
-end
 
 # -- Console ------------------------------------------------------------------
 

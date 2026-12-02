@@ -1,55 +1,20 @@
 require File.expand_path('../spec_helper', __dir__)
-require 'app/models/log_message'
 
 module Pod::TrunkApp
   describe LogMessage do
-    describe 'concerning validations' do
-      before do
-        @message = LogMessage.new(:level => :info, :message => 'yay', :pod_version_id => 42)
-      end
+    extend SpecHelpers::Fixtures
 
-      it 'needs a valid level' do
-        @message.should.not.validate_with(:level, nil)
-        @message.should.not.validate_with(:level, ' ')
-        @message.should.not.validate_with(:level, :warn)
-        @message.should.validate_with(:level, :info)
-        @message.should.validate_with(:level, :warning)
-        @message.should.validate_with(:level, :error)
-      end
+    before do
+      @version = create_pod('AFNetworking').add_version(:name => '1.2.0')
+      @message = @version.add_log_message(:level => 'warning', :message => 'Push for `AFNetworking 1.2.0` has been pushed.')
+    end
 
-      it 'needs a message' do
-        @message.should.not.validate_with(:message, nil)
-        @message.should.not.validate_with(:message, ' ')
-        @message.should.validate_with(:message, 'yay')
-      end
+    it 'returns its level as a symbol' do
+      @message.level.should == :warning
+    end
 
-      it 'does not need an owner' do
-        @message.should.validate_with(:owner, nil)
-        @message.should.validate_with(:owner, Owner.unclaimed)
-      end
-
-      describe 'at the DB level' do
-        it "raises if an empty `level' gets inserted" do
-          should.raise Sequel::NotNullConstraintViolation do
-            @message.level = nil
-            @message.save(:validate => false)
-          end
-        end
-
-        it "raises if an empty `message' gets inserted" do
-          should.raise Sequel::NotNullConstraintViolation do
-            @message.message = nil
-            @message.save(:validate => false)
-          end
-        end
-
-        it "does not raise if an empty `submission_job_id' gets inserted" do
-          should.not.raise Sequel::NotNullConstraintViolation do
-            @message.pod_version_id = nil
-            @message.save(:validate => false)
-          end
-        end
-      end
+    it 'returns public attributes keyed by when it was logged' do
+      @message.public_attributes.should == { @message.created_at => 'Push for `AFNetworking 1.2.0` has been pushed.' }
     end
   end
 end

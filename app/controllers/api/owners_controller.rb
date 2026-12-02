@@ -4,7 +4,7 @@ require 'app/models/owner'
 module Pod
   module TrunkApp
     class OwnersController < APIController
-      get '/:email', :requires_owner => false do
+      get '/:email' do
         if owner = Owner.find_by_email(params[:email])
           attributes = owner.public_attributes
           attributes['pods'] = owner.pods.map(&:public_attributes)

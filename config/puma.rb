@@ -30,6 +30,12 @@ else
   plugin :tmp_restart
 end
 
+# Trunk never reads a request body. This refuses big ones with a 413 before
+# they are read, and stays under the 112 KB at which Puma would spool a body
+# to disk. Smaller bodies, like most `pod trunk push` podspecs, still reach the
+# app and get the read-only explanation.
+http_content_length_limit 100 * 1024
+
 # Specifies the `port` that Puma will listen on to receive requests; default is 3000.
 port ENV.fetch('PORT', 3000)
 
